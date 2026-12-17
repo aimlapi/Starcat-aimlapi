@@ -120,6 +120,8 @@ final class ExternalSearchCredentialTester {
             return BraveLLMContextSearchProvider(apiKey: apiKey, isEnabled: true)
         case .firecrawl:
             return FirecrawlSearchProvider(apiKey: apiKey, isEnabled: true, anonymous: anonymous)
+        case .aimlapi:
+            return AimlapiToolboxSearchProvider(apiKey: apiKey, isEnabled: true)
         }
     }
 }

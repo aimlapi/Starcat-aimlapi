@@ -18,6 +18,7 @@ enum ExternalSearchProviderID: String, CaseIterable, Identifiable, Codable, Hash
     case tavily
     case exa
     case braveLLMContext = "brave-llm-context"
+    case aimlapi
 
     var id: String { rawValue }
 
@@ -34,6 +35,8 @@ enum ExternalSearchProviderID: String, CaseIterable, Identifiable, Codable, Hash
             return "Brave LLM Context"
         case .firecrawl:
             return "Firecrawl"
+        case .aimlapi:
+            return "AI/ML API"
         }
     }
 
@@ -60,7 +63,8 @@ enum ExternalSearchProviderID: String, CaseIterable, Identifiable, Codable, Hash
         .tavily,
         .braveLLMContext,
         .anySearch,
-        .firecrawl
+        .firecrawl,
+        .aimlapi
     ]
 }
 
@@ -82,6 +86,7 @@ enum ExternalContextProviderSelection: String, Codable, Hashable, Sendable {
     case exa
     case braveLLMContext = "brave-llm-context"
     case firecrawl
+    case aimlapi
 
     var explicitProviderID: ExternalSearchProviderID? {
         switch self {
@@ -97,6 +102,8 @@ enum ExternalContextProviderSelection: String, Codable, Hashable, Sendable {
             return .braveLLMContext
         case .firecrawl:
             return .firecrawl
+        case .aimlapi:
+            return .aimlapi
         }
     }
 
@@ -112,6 +119,8 @@ enum ExternalContextProviderSelection: String, Codable, Hashable, Sendable {
             return .braveLLMContext
         case .firecrawl:
             return .firecrawl
+        case .aimlapi:
+            return .aimlapi
         }
     }
 }
@@ -228,6 +237,15 @@ struct ExternalSearchCapabilities: Equatable, Sendable {
                 supportsFreshness: false,
                 supportsDomainFilters: true,
                 supportsExtractedText: true
+            )
+        case .aimlapi:
+            // Toolbox `web/search` 只返回 url/title/snippet/published_at；
+            // include_domains 由上游处理，exclude 在本地按 host 过滤。
+            return ExternalSearchCapabilities(
+                supportsAnonymous: false,
+                supportsFreshness: false,
+                supportsDomainFilters: true,
+                supportsExtractedText: false
             )
         }
     }

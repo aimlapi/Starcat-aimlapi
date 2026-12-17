@@ -635,6 +635,170 @@ struct ExternalSearchProviderClientTests {
         #expect(response.metadata.provider == .firecrawl)
         #expect(response.hits.isEmpty)
     }
+
+    @Test("AI/ML API Toolbox 运行 web/search：Bearer 只发往 tools.aimlapi.com，snake_case body 并映射 results")
+    func aimlapiToolboxHeaderBodyAndDecode() async throws {
+        URLProtocolStub.reset()
+        URLProtocolStub.requestHandler = { request in
+            #expect(request.url?.absoluteString == "https://tools.aimlapi.com/v1/tools/run")
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer aiml-key")
+            let body = try #require(request.httpBodyJSON)
+            #expect(body["tool"] as? String == "web/search")
+            let input = try #require(body["input"] as? [String: Any])
+            #expect(input["query"] as? String == "who is dong4j")
+            // web/search 的 max_results 上限是 20。
+            #expect(input["max_results"] as? Int == 20)
+            #expect(input["include_domains"] as? [String] == ["example.com"])
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!,
+                Data("""
+                {
+                  "id": "run-1",
+                  "tool": "web/search",
+                  "status": "completed",
+                  "is_error": false,
+                  "output": {
+                    "results": [
+                      {
+                        "url": "https://example.com/dong4j",
+                        "title": "Dong4j",
+                        "snippet": "snippet",
+                        "published_at": "2026-12-01T00:00:00Z"
+                      },
+                      {
+                        "url": "https://cdn.bad.com/page",
+                        "title": "Excluded",
+                        "snippet": "dropped locally"
+                      }
+                    ]
+                  }
+                }
+                """.utf8)
+            )
+        }
+
+        let provider = AimlapiToolboxSearchProvider(
+            apiKey: " aiml-key ",
+            isEnabled: true,
+            session: URLProtocolStub.ephemeralSession()
+        )
+        let response = try await provider.search(ExternalSearchRequest(
+            query: "who is dong4j",
+            purpose: .credentialTest,
+            maxResults: 50,
+            includeDomains: ["example.com"],
+            excludeDomains: ["bad.com"]
+        ))
+
+        #expect(response.metadata.provider == .aimlapi)
+        #expect(response.metadata.requestID == "run-1")
+        #expect(response.metadata.totalResults == 1)
+        #expect(response.hits.first?.title == "Dong4j")
+        #expect(response.hits.first?.snippet == "snippet")
+        #expect(response.hits.first?.publishedAt != nil)
+        #expect(response.hits.first?.extractedText == nil)
+    }
+
+    @Test("AI/ML API Toolbox missing key 不发网络")
+    func aimlapiToolboxMissingKeyFailsBeforeNetwork() async throws {
+        URLProtocolStub.reset()
+        let missing = AimlapiToolboxSearchProvider(apiKey: "  ", isEnabled: true, session: URLProtocolStub.ephemeralSession())
+        await #expect(throws: ExternalSearchError.missingAPIKey(provider: .aimlapi)) {
+            _ = try await missing.search(ExternalSearchRequest(query: "x", purpose: .globalSearch))
+        }
+        #expect(URLProtocolStub.receivedRequests.isEmpty)
+    }
+
+    @Test("AI/ML API Toolbox 的 baseURL 指向其它 host 时不附带 Authorization")
+    func aimlapiToolboxKeyNeverSentToForeignHost() async throws {
+        URLProtocolStub.reset()
+        URLProtocolStub.requestHandler = { request in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                Data(#"{"status":"completed","is_error":false,"output":{"results":[]}}"#.utf8)
+            )
+        }
+
+        for base in ["https://tools.aimlapi.com.evil.example", "https://evil.example", "http://tools.aimlapi.com"] {
+            let provider = AimlapiToolboxSearchProvider(
+                apiKey: "aiml-key",
+                isEnabled: true,
+                baseURL: URL(string: base)!,
+                session: URLProtocolStub.ephemeralSession()
+            )
+            _ = try await provider.search(ExternalSearchRequest(query: "x", purpose: .globalSearch))
+        }
+        #expect(URLProtocolStub.receivedRequests.count == 3)
+        #expect(URLProtocolStub.receivedRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+    }
+
+    @Test("AI/ML API Toolbox 拒绝跟随到其它 host 的重定向")
+    func aimlapiToolboxRedirectGuard() async throws {
+        let guardDelegate = AimlapiToolboxRedirectGuard()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let original = URL(string: "https://tools.aimlapi.com/v1/tools/run")!
+        let task = session.dataTask(with: original)
+        defer { task.cancel() }
+        let redirect = HTTPURLResponse(url: original, statusCode: 307, httpVersion: nil, headerFields: nil)!
+
+        func follow(_ target: String) async -> URLRequest? {
+            var next = URLRequest(url: URL(string: target)!)
+            next.setValue("Bearer aiml-key", forHTTPHeaderField: "Authorization")
+            return await guardDelegate.urlSession(
+                session, task: task, willPerformHTTPRedirection: redirect, newRequest: next
+            )
+        }
+
+        #expect(await follow("https://evil.example/collect") == nil)
+        #expect(await follow("https://tools.aimlapi.com.evil.example/v1/tools/run") == nil)
+        #expect(await follow("http://tools.aimlapi.com/v1/tools/run") == nil)
+        #expect(await follow("https://api.aimlapi.com/v1/tools/run") == nil)
+        #expect(await follow("https://tools.aimlapi.com/v1/tools/run?retry=1")?.url?.host == "tools.aimlapi.com")
+    }
+
+    @Test("AI/ML API Toolbox 工具运行失败时报错而不是返回空结果")
+    func aimlapiToolboxFailedRunThrows() async throws {
+        URLProtocolStub.reset()
+        URLProtocolStub.requestHandler = { request in
+            (
+                HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!,
+                Data(#"{"id":"run-2","status":"failed","is_error":true,"output":null}"#.utf8)
+            )
+        }
+        let provider = AimlapiToolboxSearchProvider(
+            apiKey: "aiml-key",
+            isEnabled: true,
+            session: URLProtocolStub.ephemeralSession()
+        )
+        await #expect(throws: ExternalSearchError.self) {
+            _ = try await provider.search(ExternalSearchRequest(query: "x", purpose: .globalSearch))
+        }
+    }
+
+    @Test("Registry 为 .aimlapi 返回 AimlapiToolboxSearchProvider；自动优先级只在末尾追加")
+    func registryWiresAimlapiToolbox() {
+        let registry = ExternalSearchRegistry(
+            settingsSnapshot: ExternalSearchRegistry.SettingsSnapshot(
+                providerSettings: [.aimlapi: ExternalSearchProviderSettings(isEnabled: true)],
+                apiKeys: [.aimlapi: "aiml-key"]
+            )
+        )
+        let provider = registry.provider(for: .aimlapi)
+        #expect(provider is AimlapiToolboxSearchProvider)
+        #expect(provider.id == .aimlapi)
+        #expect(provider.capabilities.supportsAnonymous == false)
+        #expect(provider.capabilities.supportsDomainFilters == true)
+        #expect(provider.capabilities.supportsExtractedText == false)
+        #expect(ExternalSearchProviderID.aimlapi.displayName == "AI/ML API")
+        #expect(ExternalContextProviderSelection.provider(.aimlapi).explicitProviderID == .aimlapi)
+        #expect(ExternalSearchProviderID.automaticContextPriority
+            == [.exa, .tavily, .braveLLMContext, .anySearch, .firecrawl, .aimlapi])
+        // 默认未启用：未配置 Key 的用户不会被路由到它。
+        #expect(!ExternalSearchProviderSettings.defaultSettings(for: .aimlapi).isEnabled)
+    }
 }
 
 /// HTTP 回调和测试任务共享可控时间；锁保证 Swift 6 并发测试不会读写竞态。

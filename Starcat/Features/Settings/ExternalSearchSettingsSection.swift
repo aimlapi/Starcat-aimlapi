@@ -493,6 +493,8 @@ struct ExternalSearchSettingsSection: View {
             return URL(string: "https://api-dashboard.search.brave.com")!
         case .firecrawl:
             return URL(string: "https://www.firecrawl.dev/app/api-keys")!
+        case .aimlapi:
+            return URL(string: "https://aimlapi.com/app/keys")!
         }
     }
 

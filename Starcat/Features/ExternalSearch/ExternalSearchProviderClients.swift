@@ -53,13 +53,17 @@ struct ExternalSearchHTTPClient: Sendable {
     let session: URLSession
     let timeout: TimeInterval
     private let retryGate: ExternalSearchRetryGate
+    /// 可选的单任务 delegate（例如限制重定向目标）；为 nil 时行为与之前完全一致。
+    private let taskDelegate: (any URLSessionTaskDelegate & Sendable)?
 
     init(
         session: URLSession? = nil, timeout: TimeInterval = 12,
-        retryGate: ExternalSearchRetryGate = .shared
+        retryGate: ExternalSearchRetryGate = .shared,
+        taskDelegate: (any URLSessionTaskDelegate & Sendable)? = nil
     ) {
         self.timeout = timeout
         self.retryGate = retryGate
+        self.taskDelegate = taskDelegate
         if let session {
             self.session = session
         } else {
@@ -79,7 +83,7 @@ struct ExternalSearchHTTPClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: taskDelegate)
         } catch where DiagnosticFailure.isCancellation(error) {
             throw CancellationError()
         } catch {
@@ -461,6 +465,72 @@ struct FirecrawlSearchProvider: ExternalSearchProvider {
     }
 }
 
+/// AI/ML API Toolbox 的 External Search 适配器。
+///
+/// 走 `POST https://tools.aimlapi.com/v1/tools/run`，运行 `web/search` 工具；与 AI 服务商
+/// `.aimlapi` 共用同一个 AI/ML API Key（Bearer）。Key 只发往精确 host `tools.aimlapi.com`：
+/// 自定义 baseURL 指向其它 host 时不附带 Authorization，重定向到其它 host 时直接拒绝跟随。
+struct AimlapiToolboxSearchProvider: ExternalSearchProvider {
+    static let trustedHost = "tools.aimlapi.com"
+    static let toolID = "web/search"
+    /// `web/search` 输入 schema 的 `max_results` 上限。
+    static let maxResultsLimit = 20
+
+    let id: ExternalSearchProviderID = .aimlapi
+    let capabilities = ExternalSearchCapabilities.capabilities(for: .aimlapi)
+
+    private let apiKey: String?
+    private let isEnabled: Bool
+    private let baseURL: URL
+    private let http: ExternalSearchHTTPClient
+
+    init(
+        apiKey: String?,
+        isEnabled: Bool,
+        baseURL: URL = URL(string: "https://tools.aimlapi.com")!,
+        session: URLSession? = nil
+    ) {
+        self.apiKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.isEnabled = isEnabled
+        self.baseURL = baseURL
+        self.http = ExternalSearchHTTPClient(session: session, taskDelegate: AimlapiToolboxRedirectGuard())
+    }
+
+    static func isTrustedHost(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https" else { return false }
+        return url.host?.lowercased() == trustedHost
+    }
+
+    func search(_ request: ExternalSearchRequest) async throws -> ExternalSearchResponse {
+        guard isEnabled else { throw ExternalSearchError.disabled(provider: id) }
+        guard let apiKey, !apiKey.isEmpty else { throw ExternalSearchError.missingAPIKey(provider: id) }
+        let endpoint = baseURL.appendingPathComponent("v1/tools/run")
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        if Self.isTrustedHost(endpoint) {
+            urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        urlRequest.httpBody = try JSONEncoder.externalSearch.encode(AimlapiToolboxRunRequest(from: request))
+        let response: AimlapiToolboxRunResponse = try await http.perform(urlRequest, provider: id)
+        return try response.externalSearchResponse(provider: id, excludeDomains: request.excludeDomains)
+    }
+}
+
+/// 只允许重定向停留在 `tools.aimlapi.com`；否则返回 nil，让 3xx 作为错误响应结束，
+/// 避免 URLSession 把带 Authorization 的请求转发到其它 host。
+final class AimlapiToolboxRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        AimlapiToolboxSearchProvider.isTrustedHost(request.url) ? request : nil
+    }
+}
+
 // MARK: - Tavily DTO
 
 private struct TavilyRequest: Encodable {
@@ -721,6 +791,76 @@ private struct FirecrawlResponse: Decodable {
         return ExternalSearchResponse(
             hits: hits,
             metadata: ExternalSearchMetadata(provider: provider, totalResults: hits.count)
+        )
+    }
+}
+
+// MARK: - AI/ML API Toolbox DTO
+
+private struct AimlapiToolboxRunRequest: Encodable {
+    struct Input: Encodable {
+        let query: String
+        let maxResults: Int
+        let includeDomains: [String]?
+    }
+
+    let tool: String
+    let input: Input
+
+    init(from request: ExternalSearchRequest) {
+        self.tool = AimlapiToolboxSearchProvider.toolID
+        self.input = Input(
+            query: request.query,
+            maxResults: min(request.maxResults, AimlapiToolboxSearchProvider.maxResultsLimit),
+            includeDomains: request.includeDomains.isEmpty ? nil : request.includeDomains
+        )
+    }
+}
+
+private struct AimlapiToolboxRunResponse: Decodable {
+    struct Output: Decodable {
+        let results: [Result]?
+    }
+
+    struct Result: Decodable {
+        let url: String?
+        let title: String?
+        let snippet: String?
+        let publishedAt: String?
+    }
+
+    let id: String?
+    let status: String?
+    let isError: Bool?
+    let output: Output?
+
+    func externalSearchResponse(
+        provider: ExternalSearchProviderID,
+        excludeDomains: [String]
+    ) throws -> ExternalSearchResponse {
+        if isError == true || (status != nil && status != "completed") {
+            throw ExternalSearchError.invalidResponse(
+                provider: provider,
+                message: "Tool run \(status ?? "failed")"
+            )
+        }
+        let excluded = excludeDomains.map { $0.lowercased() }
+        let hits = (output?.results ?? []).compactMap { result -> ExternalSearchHit? in
+            guard let urlString = result.url, let url = URL(string: urlString) else { return nil }
+            if let host = url.host?.lowercased(),
+               excluded.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+                return nil
+            }
+            return ExternalSearchHit(
+                title: result.title ?? url.host ?? url.absoluteString,
+                url: url,
+                snippet: result.snippet,
+                publishedAt: result.publishedAt.flatMap(ISO8601DateFormatter.externalSearchDate(from:))
+            )
+        }
+        return ExternalSearchResponse(
+            hits: hits,
+            metadata: ExternalSearchMetadata(provider: provider, requestID: id, totalResults: hits.count)
         )
     }
 }

@@ -38,6 +38,9 @@ struct ExternalSearchProviderIcon: View {
         case .firecrawl:
             Image(systemName: "flame.fill")
                 .font(.system(size: size, weight: .semibold))
+        case .aimlapi:
+            Image(systemName: "square.stack.3d.up.fill")
+                .font(.system(size: size, weight: .semibold))
         }
     }
 
@@ -54,6 +57,8 @@ struct ExternalSearchProviderIcon: View {
             return .orange
         case .firecrawl:
             return .red
+        case .aimlapi:
+            return .blue
         }
     }
 }

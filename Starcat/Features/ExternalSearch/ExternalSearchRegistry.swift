@@ -52,6 +52,8 @@ struct ExternalSearchRegistry: Sendable {
                 fetchFullText: providerSettings.fetchFullText,
                 session: session
             )
+        case .aimlapi:
+            return AimlapiToolboxSearchProvider(apiKey: apiKey, isEnabled: providerSettings.isEnabled, session: session)
         }
     }
 
