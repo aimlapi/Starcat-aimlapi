@@ -1683,6 +1683,7 @@ extension AIServiceProvider {
         case .orcaRouter:       return "OrcaRouter"
         case .localAI:          return "Starcat Local AI"
         case .anthropic:        return "Anthropic"
+        case .aimlapi:          return "AI/ML API"
         }
     }
 

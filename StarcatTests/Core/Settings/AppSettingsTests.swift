@@ -1515,6 +1515,28 @@ struct AppSettingsTests {
         #expect(try JSONDecoder().decode(AIServiceProvider.self, from: encoded) == provider)
     }
 
+    @Test("AI: AI/ML API 一等 Provider 默认值与持久化契约")
+    func aimlapiProviderPreset() throws {
+        let provider = AIServiceProvider.aimlapi
+        #expect(provider.displayName == "AI/ML API")
+        #expect(provider.defaultProfileName == "AI/ML API")
+        #expect(provider.defaultBaseURL == "https://api.aimlapi.com/v1")
+        #expect(URL(string: provider.defaultBaseURL)?.host == "api.aimlapi.com")
+        #expect(provider.defaultChatModel == "openai/gpt-4o-mini")
+        #expect(provider.defaultEmbeddingModel == "openai/text-embedding-3-small")
+        #expect(provider.supportsEmbeddingEndpoint)
+        #expect(!provider.allowsEmptyAPIKey)
+        #expect(provider.iconAssetName == "aimlapi")
+        #expect(provider.fallbackSystemImageName == "square.stack.3d.up")
+        #expect(AIServiceProvider.userSelectableCases.contains(.aimlapi))
+        // 追加在尾部：既有 rawValue 的顺序不变，旧偏好照常解码。
+        #expect(AIServiceProvider.allCases.last == .aimlapi)
+        #expect(provider.rawValue == "aimlapi")
+
+        let encoded = try JSONEncoder().encode(provider)
+        #expect(try JSONDecoder().decode(AIServiceProvider.self, from: encoded) == provider)
+    }
+
     @Test("AI: Anthropic 一等 Provider 默认值与持久化契约")
     func anthropicProviderPreset() throws {
         let provider = AIServiceProvider.anthropic

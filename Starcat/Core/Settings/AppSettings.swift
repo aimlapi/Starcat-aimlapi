@@ -329,6 +329,11 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     // 设计文档：docs/3-设计/详细设计/68-Anthropic服务商详细设计.md。
     case anthropic
 
+    // MARK: - 2026-12-17 新增（OpenAI Chat Completions 兼容）
+    //
+    // 继续追加在尾部，禁止插入中间以免改已有 rawValue 的持久化语义。
+    case aimlapi
+
     var id: String { rawValue }
 
     /// 设置页 picker 显示的服务商名（i18n key 复用 LocalizedStringKey 自动解析）。
@@ -360,6 +365,7 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         case .orcaRouter:       return "OrcaRouter"
         case .localAI:          return "Starcat Local AI"
         case .anthropic:        return "Anthropic"
+        case .aimlapi:          return "AI/ML API"
         }
     }
 
@@ -398,6 +404,8 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         case .localAI:          return "localai"
         // 复用已有 Claude Spark imageset，不新增品牌资源。
         case .anthropic:        return "claudecode"
+        // 暂无已登记可再分发授权的品牌 imageset；资源缺失时走 `fallbackSystemImageName`。
+        case .aimlapi:          return "aimlapi"
         }
     }
 
@@ -411,6 +419,8 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
             return "point.3.connected.trianglepath.dotted"
         case .localAI:
             return "cpu"
+        case .aimlapi:
+            return "square.stack.3d.up"
         default:
             return "sparkles"
         }
@@ -465,6 +475,7 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         case .orcaRouter:       return "https://api.orcarouter.ai/v1"
         case .localAI:          return ""
         case .anthropic:        return "https://api.anthropic.com"
+        case .aimlapi:          return "https://api.aimlapi.com/v1"
         }
     }
 
@@ -498,6 +509,9 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         // 占位提示：真实可用列表来自内置 profile 的已安装模型（LocalAIModelManager）。
         case .localAI:          return "Qwen3 4B Instruct 4bit"
         case .anthropic:        return "claude-sonnet-4-5"
+        // 2026-12-17 `GET /v1/models?include=all` 中 type=openai/chat-completions 的条目，
+        // 声明 tools / vision / streaming / structured_output。
+        case .aimlapi:          return "openai/gpt-4o-mini"
         }
     }
 
@@ -555,6 +569,9 @@ enum AIServiceProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         case .anthropic:
             // Anthropic 不提供 embeddings；空值只用于构造测试客户端，任务门禁拦截。
             return ""
+        case .aimlapi:
+            // 同一目录中 type=openai/embeddings 的条目，走 OpenAI-compatible `/v1/embeddings`。
+            return "openai/text-embedding-3-small"
         }
     }
 

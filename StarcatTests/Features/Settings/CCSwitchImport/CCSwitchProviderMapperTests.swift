@@ -59,6 +59,34 @@ struct CCSwitchProviderMapperTests {
         #expect(imported?.baseURL.contains("minimax") == true)
     }
 
+    private func codexRow(name: String, baseURL: String) -> CCSwitchProviderRow {
+        CCSwitchProviderRow(
+            id: name.lowercased(),
+            appType: "codex",
+            name: name,
+            settingsConfig: "{\"auth\":{\"OPENAI_API_KEY\":\"sk-test-xxxx\"},\"config\":\"base_url = \\\"\(baseURL)\\\"\"}",
+            meta: "{}"
+        )
+    }
+
+    @Test("Codex AI/ML API base_url 只在精确 host 时映射为 AI/ML API")
+    func codexAimlapiExactHost() {
+        let mapped = CCSwitchProviderMapper.map(
+            rows: [codexRow(name: "AIMLAPI", baseURL: "https://api.aimlapi.com/v1")],
+            anthropicAvailable: true
+        )
+        let imported = mapped.importable.first
+        #expect(imported?.provider == .aimlapi)
+        #expect(imported?.baseURL == "https://api.aimlapi.com/v1")
+
+        // 仅包含该字符串的其它域名不能被识别成 AI/ML API。
+        let lookalike = CCSwitchProviderMapper.map(
+            rows: [codexRow(name: "Lookalike", baseURL: "https://api.aimlapi.com.evil.example/v1")],
+            anthropicAvailable: true
+        )
+        #expect(lookalike.importable.first?.provider == .openAICompatible)
+    }
+
     @Test("Claude Official 无 Key 进入 skipped oauth")
     func officialSkipped() {
         let row = CCSwitchProviderRow(

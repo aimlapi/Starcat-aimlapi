@@ -212,6 +212,7 @@ enum CCSwitchProviderMapper {
             ("open.bigmodel.cn", .zhipu),
             ("api.z.ai", .zai),
             ("api.orcarouter.ai", .orcaRouter),
+            ("api.aimlapi.com", .aimlapi),
             ("models.github.ai", .githubModels)
         ]
         for (candidate, provider) in table {

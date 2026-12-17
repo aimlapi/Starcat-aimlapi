@@ -263,6 +263,7 @@ Gemini 官方 URL（`generativelanguage.googleapis.com`）无 OpenAI 兼容层 �
 | `open.bigmodel.cn` | `.zhipu` |
 | `api.z.ai` | `.zai` |
 | `api.orcarouter.ai` | `.orcaRouter` |
+| `api.aimlapi.com` | `.aimlapi` |
 | `models.github.ai` | `.githubModels` |
 
 host 未命中时：
